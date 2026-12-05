@@ -1,21 +1,36 @@
-version: '3.7'
 services:
   mariadb1:
     container_name: mariadb-master
-    image: mariadb
+    image: mariadb:11.2.2
     ports:
       - "13306:3306"
-    command: --lower_case_table_names=1    
+    command: --lower_case_table_names=1
     environment:
       MYSQL_ROOT_PASSWORD: root1234!@
       TZ: Asia/Seoul
+    volumes:
+      - mariadb_master_data:/var/lib/mysql
+      - ./conf/master.cnf:/etc/mysql/conf.d/replication.cnf:ro
 
   mariadb2:
     container_name: mariadb-slave
-    image: mariadb
+    image: mariadb:11.2.2
+    depends_on:
+      - mariadb1
     ports:
       - "13307:3306"
-    command: --lower_case_table_names=1    
+    command: --lower_case_table_names=1
     environment:
       MYSQL_ROOT_PASSWORD: root1234!@
       TZ: Asia/Seoul
+    volumes:
+      - mariadb_slave_data:/var/lib/mysql
+      - ./conf/slave.cnf:/etc/mysql/conf.d/replication.cnf:ro
+
+volumes:
+  mariadb_master_data:
+    external: true
+    name: a0b34b81b8ac50f55b366f5f92d8eb9cabf1074f757615d43b7bbaec24309ba1
+  mariadb_slave_data:
+    external: true
+    name: 398c973843c375e9cd76cc3dabd69f89629c518d63a3850b67dd90baed9f3c4a

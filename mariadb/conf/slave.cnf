@@ -1,0 +1,8 @@
+[mysqld]
+server-id = 2
+log-bin = mysql-bin
+binlog_format = row
+expire_logs_days = 30
+relay-log = mysqld-relay-bin
+relay-log-index = mysqld-relay-bin.index
+read_only = 1

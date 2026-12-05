@@ -1,70 +1,171 @@
-version: '3.8'
 services:
   mongo1:
     container_name: mongo1
-    image: mongo
+    image: mongo:${MONGO_VERSION:-8.0}
     hostname: mongo1
+    restart: unless-stopped
     ports:
       - "27017:27017"
     environment:
-      MONGO_INITDB_ROOT_USERNAME: root
-      MONGO_INITDB_ROOT_PASSWORD: root1234!@
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_INITDB_ROOT_USERNAME:-root}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_INITDB_ROOT_PASSWORD:-root1234}
       TZ: Asia/Seoul
     volumes:
       - ./data/db/replica/mongo1:/data/db
-      - ./mongodb.key:/etc/mongodb.key 
+      - ./mongodb.key:/etc/mongodb-host.key:ro
+    entrypoint:
+      - /bin/bash
+      - -c
+      - |
+        cp /etc/mongodb-host.key /tmp/mongodb.key
+        chmod 400 /tmp/mongodb.key
+        chown mongodb:mongodb /tmp/mongodb.key
+        exec docker-entrypoint.sh "$$@"
+      - --
     command:
-      - '--replSet'
-      - 'myReplicaSet'
-      - '--keyFile'
-      - '/etc/mongodb.key'
-      - '--bind_ip_all'
+      - mongod
+      - --replSet
+      - myReplicaSet
+      - --keyFile
+      - /tmp/mongodb.key
+      - --bind_ip_all
+      - --port
+      - "27017"
+    healthcheck:
+      test: ["CMD", "mongosh", "--port", "27017", "--quiet", "--eval", "quit(db.adminCommand('ping').ok ? 0 : 1)"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
   mongo2:
     container_name: mongo2
-    image: mongo
+    image: mongo:${MONGO_VERSION:-8.0}
     hostname: mongo2
+    restart: unless-stopped
     ports:
       - "27018:27018"
     environment:
-      MONGO_INITDB_ROOT_USERNAME: root
-      MONGO_INITDB_ROOT_PASSWORD: root1234!@
       TZ: Asia/Seoul
-    depends_on:
-      - mongo1
     volumes:
       - ./data/db/replica/mongo2:/data/db
-      - ./mongodb.key:/etc/mongodb.key
+      - ./mongodb.key:/etc/mongodb-host.key:ro
+    entrypoint:
+      - /bin/bash
+      - -c
+      - |
+        cp /etc/mongodb-host.key /tmp/mongodb.key
+        chmod 400 /tmp/mongodb.key
+        chown mongodb:mongodb /tmp/mongodb.key
+        exec docker-entrypoint.sh "$$@"
+      - --
     command:
-      - '--replSet'
-      - 'myReplicaSet'
-      - '--keyFile'
-      - '/etc/mongodb.key'
-      - '--bind_ip_all'
-      - '--port'
-      - '27018'
+      - mongod
+      - --replSet
+      - myReplicaSet
+      - --keyFile
+      - /tmp/mongodb.key
+      - --bind_ip_all
+      - --port
+      - "27018"
+    healthcheck:
+      test: ["CMD", "mongosh", "--port", "27018", "--quiet", "--eval", "quit(db.adminCommand('ping').ok ? 0 : 1)"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
   mongo3:
     container_name: mongo3
-    image: mongo
+    image: mongo:${MONGO_VERSION:-8.0}
     hostname: mongo3
+    restart: unless-stopped
     ports:
       - "27019:27019"
     environment:
-      MONGO_INITDB_ROOT_USERNAME: root
-      MONGO_INITDB_ROOT_PASSWORD: root1234!@
       TZ: Asia/Seoul
-    depends_on:
-      - mongo2
     volumes:
       - ./data/db/replica/mongo3:/data/db
-      - ./mongodb.key:/etc/mongodb.key
+      - ./mongodb.key:/etc/mongodb-host.key:ro
+    entrypoint:
+      - /bin/bash
+      - -c
+      - |
+        cp /etc/mongodb-host.key /tmp/mongodb.key
+        chmod 400 /tmp/mongodb.key
+        chown mongodb:mongodb /tmp/mongodb.key
+        exec docker-entrypoint.sh "$$@"
+      - --
     command:
-      - '--replSet'
-      - 'myReplicaSet'
-      - '--keyFile'
-      - '/etc/mongodb.key'
-      - '--bind_ip_all'
-      - '--port'
-      - '27019'
+      - mongod
+      - --replSet
+      - myReplicaSet
+      - --keyFile
+      - /tmp/mongodb.key
+      - --bind_ip_all
+      - --port
+      - "27019"
+    healthcheck:
+      test: ["CMD", "mongosh", "--port", "27019", "--quiet", "--eval", "quit(db.adminCommand('ping').ok ? 0 : 1)"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  mongo-init:
+    container_name: mongo-init
+    image: mongo:${MONGO_VERSION:-8.0}
+    profiles: ["init"]
+    restart: "no"
+    depends_on:
+      mongo1:
+        condition: service_healthy
+      mongo2:
+        condition: service_healthy
+      mongo3:
+        condition: service_healthy
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_INITDB_ROOT_USERNAME:-root}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_INITDB_ROOT_PASSWORD:-root1234}
+    entrypoint:
+      - /bin/bash
+      - -c
+      - |
+        for i in $$(seq 1 30); do
+          mongosh --host mongo1:27017 \
+            -u "$$MONGO_INITDB_ROOT_USERNAME" \
+            -p "$$MONGO_INITDB_ROOT_PASSWORD" \
+            --authenticationDatabase admin \
+            --quiet \
+            --eval '
+              try {
+                const status = rs.status();
+                if (status.ok === 1) {
+                  print("Replica set already initialized.");
+                  quit(0);
+                }
+              } catch (e) {
+                if (e.codeName !== "NotYetInitialized" && e.code !== 94) {
+                  throw e;
+                }
+              }
+              const res = rs.initiate({
+                _id: "myReplicaSet",
+                members: [
+                  { _id: 0, host: "mongo1:27017" },
+                  { _id: 1, host: "mongo2:27018" },
+                  { _id: 2, host: "mongo3:27019" }
+                ]
+              });
+              printjson(res);
+              quit(res.ok === 1 ? 0 : 1);
+            ' && exit 0
+          echo "Waiting for MongoDB nodes to be ready (attempt $$i/30)..."
+          sleep 2
+        done
+        echo "Failed to initialize MongoDB replica set."
+        exit 1
+
 networks:
   default:
     name: mongoCluster

@@ -6,3 +6,11 @@
 *.iml
 out
 gen
+
+# macOS
+.DS_Store
+
+# MongoDB secrets & data
+mongodb/mongodb.key
+mongodb/data/
+mongodb/.env
